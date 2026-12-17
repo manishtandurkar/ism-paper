@@ -159,11 +159,11 @@ The interface has one page per module, a saved-experiments page, and a methodolo
 \section{Block-Level RAID Engine}
 \label{sec:engine}
 
-The RAID engine is the core technical contribution. It is about 440 lines of Python and NumPy.
+The RAID engine is the main technical contribution of the code. It is implemented in Python and NumPy and comprises about 440 lines.
 
 % IV-A. Configuration Space
 \subsection{Configuration Space}
-The supported configurations are listed in Table~\ref{tab:config}. The limits keep every operation interactive and every exhaustive test tractable.
+Table~\ref{tab:config} lists the supported configurations. These limits keep operations interactive and exhaustive testing tractable.
 
 \begin{table}[!t]
 \caption{Engine Configuration Space}
@@ -185,15 +185,15 @@ File size & 1 byte to 5 MiB \\
 
 % IV-B. On-Disk Representation
 \subsection{On-Disk Representation}
-Each array receives a 12-hexadecimal-character identifier and a directory. The file \texttt{disk\_$i$.bin} holds the concatenation of disk $i$'s blocks, row by row, and each spare is pre-allocated as zero bytes of the same size. A metadata file records the level, $n$, $b$, the number of rows, the original size and SHA-256 digest, the spares, and an event log.
+Each array is assigned a 12-hexadecimal-character identifier and a directory. The file \texttt{disk\_$i$.bin} stores disk $i$'s blocks in row order, with each block having the same size. Each spare is pre-allocated with zero bytes of the corresponding size. A metadata file records the RAID level, $n$, $b$, the number of rows, the original size and SHA-256 digest, the spares, and an event log.
 
-Failure state is not stored. It is derived: a disk has failed if and only if its file does not exist. The physical state of the directory is therefore the single source of truth, and fault injection is simply file deletion. Identifiers must fully match \texttt{[0-9a-f]\{12\}} and the directory must contain the metadata file; any other request returns HTTP 404, which prevents path traversal.
+Failure state is not stored separately; it is derived from disk-file existence. A disk is considered failed if and only if its file is absent. The directory's physical state is therefore the source of truth, and fault injection consists of deleting a disk file. Identifiers must fully match \texttt{[0-9a-f]\{12\}}, and the directory must contain the metadata file. Requests that fail these checks return HTTP 404, preventing path traversal.
 
 % IV-C. Striping and Layout
 \subsection{Striping and Layout}
-Let $k$ be the number of data blocks per row: $k=n$ for RAID 0, $k=1$ for RAID 1, $k=n-1$ for RAID 5, $k=n-2$ for RAID 6, and $k=n/2$ for RAID 10. A file of $s$ bytes occupies \begin{equation} \text{rows} = \left\lceil \frac{s}{k\,b} \right\rceil \label{eq:rows} \end{equation} rows. The file is zero-padded to $\text{rows}\cdot k\cdot b$ bytes, viewed as an array of $\text{rows}\cdot k$ blocks of $b$ bytes, and each row's $k$ data blocks are encoded into $n$ stored blocks.
+Let $k$ be the number of data blocks per row: $k=n$ for RAID 0, $k=1$ for RAID 1, $k=n-1$ for RAID 5, $k=n-2$ for RAID 6, and $k=n/2$ for RAID 10. The number of rows occupied by a file of $s$ bytes is given by the following equation. The file is zero-padded to $\text{rows}\cdot k\cdot b$ bytes and represented as an array of $\text{rows}\cdot k$ data blocks, each $b$ bytes long. Each row's $k$ data blocks are then encoded into $n$ stored blocks.
 
-The role of each disk in row $r$ is assigned as follows. In RAID 0, disk $d$ holds data block $d$. In RAID 1 and 10, disk $d$ holds data block $\lfloor d/2 \rfloor$, so the mirror pairs are $(0,1), (2,3), \dots$. In RAID 5, P is on disk $r \bmod n$. In RAID 6, P is on disk $r \bmod n$ and Q is on disk $(r+1) \bmod n$. In RAID 5 and 6, data indices $0,\dots,k-1$ fill the remaining disks in ascending order. Fig.~\ref{fig:layout} shows the resulting layouts. This is a simple rotating-parity layout; it is not identical to the left-symmetric layout of Linux md.
+Disk roles in row $r$ are assigned as follows. In RAID 0, disk $d$ holds data block $d$. In RAID 1 and 10, disk $d$ holds data block $\lfloor d/2 \rfloor$, forming mirror pairs $(0,1), (2,3), and so on. In RAID 5, parity P is stored on disk $r \bmod n$. In RAID 6, P is stored on disk $r \bmod n$ and Q on disk $(r+1) \bmod n$. For RAID 5 and 6, data indices $0,\dots,k-1$ are assigned in ascending order to the remaining disks. Fig.~\ref{fig:layout} shows the resulting layouts. The engine uses a simple rotating-parity layout that differs from the left-symmetric layout of Linux md.
 
 \begin{figure}[!t]
 \centering
@@ -217,44 +217,49 @@ The role of each disk in row $r$ is assigned as follows. In RAID 0, disk $d$ hol
 
 % IV-D. Parity Mathematics
 \subsection{Parity Mathematics}
-For RAID 5 and 6 the parity block is the bytewise exclusive-or of the row's data blocks: \begin{equation} P = D_0 \oplus D_1 \oplus \dots \oplus D_{k-1}. \label{eq:p} \end{equation} RAID 6 adds the Q syndrome over GF($2^8$) with reduction polynomial $x^8+x^4+x^3+x^2+1$ (0x11D) and generator $g = 2$: \begin{equation} Q = \bigoplus_{i=0}^{k-1} g^{i} \cdot D_i , \label{eq:q} \end{equation} where multiplication is in GF($2^8$) and is applied bytewise.
+For RAID 5 and RAID 6, the parity block is the bytewise exclusive-or of the row's data blocks, as shown in the existing equation. RAID 6 adds the Q syndrome over GF($2^8$), using reduction polynomial $x^8+x^4+x^3+x^2+1$ (0x11D) and generator $g = 2$, as shown in the next equation. Multiplication is performed bytewise in GF($2^8$).
 
-Field arithmetic uses log and antilog tables built once at import time by repeated left shift with reduction by 0x11D on overflow. The antilog table has 512 entries, doubled so that the sum of two logarithms never needs a modulo. Multiplying a whole block by a constant $c$ is a single vectorized NumPy expression, $\mathrm{EXP}[\mathrm{LOG}[\text{block}] + \mathrm{LOG}[c]]$, applied to the non-zero bytes; there is no per-byte Python loop. The inverse is $g^{-1}(v) = \mathrm{EXP}[(255 - \mathrm{LOG}[v]) \bmod 255]$.
+Field arithmetic uses logarithm and antilogarithm tables built once at import time by repeated left shifts, with reduction by 0x11D on overflow. The 512-entry antilogarithm table is doubled so that adding two logarithms does not require a modulo operation. Multiplying a whole block by a constant $c$ uses a single vectorized NumPy expression, $\mathrm{EXP}[\mathrm{LOG}[\text{block}] + \mathrm{LOG}[c]]$, on the non-zero bytes; it does not use a Python loop over individual bytes. The inverse is given by the existing formula.
 
 % IV-E. Row Reconstruction
 \subsection{Row Reconstruction}
-Reconstruction works one row at a time. Given the stored blocks of a row with some blocks missing, the engine first checks the recoverability predicate of Section~\ref{sec:pred} and raises a data-loss error if it fails. It then collects the surviving data blocks, P, and Q, and solves for the lost data indices using the cases below.
+Reconstruction proceeds one row at a time. For a row with missing blocks, the engine first checks the recoverability predicate in Section~\ref{sec:pred} and raises a data-loss error if the predicate fails. It then gathers the surviving data blocks, P, and Q, and solves for the missing data indices using the cases below.
 
-One data block $D_x$ lost and P present: \begin{equation} D_x = P \oplus \bigoplus_{i \ne x} D_i . \label{eq:rec1} \end{equation}
+If data block $D_x$ is lost while P is present, the engine recovers the block using the following equation.
+\begin{equation} D_x = P \oplus \bigoplus_{i \ne x} D_i . \label{eq:rec1} \end{equation}
 
-One data block $D_x$ lost together with P, and Q present: \begin{equation} D_x = g^{-x} \cdot \Bigl( Q \oplus \bigoplus_{i \ne x} g^{i} D_i \Bigr). \label{eq:rec2} \end{equation}
+If data block $D_x$ and P are lost while Q is present, the engine recovers the block using the following equation.
+\begin{equation} D_x = g^{-x} \cdot \Bigl( Q \oplus \bigoplus_{i \ne x} g^{i} D_i \Bigr). \label{eq:rec2} \end{equation}
 
-Two data blocks $D_x$ and $D_y$ lost. Define the partial parity and syndrome of the surviving data, \begin{align} P_{xy} &= P \oplus \bigoplus_{i \notin \{x,y\}} D_i = D_x \oplus D_y, \\ Q_{xy} &= Q \oplus \bigoplus_{i \notin \{x,y\}} g^{i} D_i = g^{x} D_x \oplus g^{y} D_y . \end{align} Multiplying the first equation by $g^{y}$ and adding it to the second eliminates $D_y$: \begin{equation} D_x = \frac{Q_{xy} \oplus g^{y} P_{xy}}{g^{x} \oplus g^{y}}, \qquad D_y = P_{xy} \oplus D_x . \label{eq:rec3} \end{equation}
+If data blocks $D_x$ and $D_y$ are lost, the engine defines the partial parity and syndrome of the surviving data using the following equations. Multiplying the first equation by $g^{y}$ and adding it to the second eliminates $D_y$, yielding the equations for $D_x$ and $D_y$ below.
+\begin{align} P_{xy} &= P \oplus \bigoplus_{i \notin \{x,y\}} D_i = D_x \oplus D_y, \\ Q_{xy} &= Q \oplus \bigoplus_{i \notin \{x,y\}} g^{i} D_i = g^{x} D_x \oplus g^{y} D_y . \end{align}
+\begin{equation} D_x = \frac{Q_{xy} \oplus g^{y} P_{xy}}{g^{x} \oplus g^{y}}, \qquad D_y = P_{xy} \oplus D_x . \label{eq:rec3} \end{equation}
 
 If only P, only Q, or both are lost, no data is lost and they are recomputed from (\ref{eq:p}) and (\ref{eq:q}). For RAID 1 and 10, a lost block is copied from the surviving member of its mirror pair. After the data are recovered, the full row is re-encoded, and a rebuild takes the block that belongs to the target disk.
 
-The denominator in (\ref{eq:rec3}) is never zero. Because $g=2$ is a primitive element of GF($2^8$), its powers $g^0,\dots,g^{254}$ are distinct. With $n \le 8$, RAID 6 has $k \le 6 < 255$ data indices, so $g^x \ne g^y$ and therefore $g^x \oplus g^y \ne 0$ for every $x \ne y$. The two-erasure system always has a unique solution.
+The denominator in (\ref{eq:rec3}) is non-zero. Since $g=2$ is a primitive element of GF($2^8$), its powers $g^0,\dots,g^{254}$ are distinct. With $n \le 8$, RAID 6 has $k \le 6 < 255$ data indices. Thus, for every $x \ne y$, $g^x \ne g^y$ and $g^x \oplus g^y \ne 0$. The two-erasure system therefore has a unique solution.
 
-Because parity rotates, one failed physical disk holds data in some rows and P or Q in others. The engine therefore solves each row independently. For this reason, a RAID 6 array with two failed disks exercises all four erasure cases (data and data, data and P, data and Q, P and Q) across its rows, and the exhaustive campaign in Section~\ref{sec:eval} tests all of them.
+Because parity rotates, a failed physical disk can hold data in some rows and P or Q in others. The engine therefore solves each row independently. A RAID 6 array with two failed disks can consequently exercise all four erasure cases—data and data, data and P, data and Q, and P and Q—across its rows. The exhaustive campaign in Section~\ref{sec:eval} tests all of these cases.
 
 % IV-F. Recoverability Predicate
 \subsection{Recoverability Predicate}
 \label{sec:pred}
-Let $M$ be the set of missing disks. The engine declares the array recoverable when \begin{equation} \text{rec}(M) = \begin{cases} M = \emptyset & \text{RAID 0},\\ \nexists j : \{2j, 2j+1\} \subseteq M & \text{RAID 1, 10},\\ |M| \le 1 & \text{RAID 5},\\ |M| \le 2 & \text{RAID 6}. \end{cases} \label{eq:pred} \end{equation} The array is Healthy if $M$ is empty, Degraded if $M$ is recoverable, and Failed otherwise. The guaranteed fault tolerance shown in the interface is 0, 1, 1, 2, and 1 disks for RAID 0, 1, 5, 6, and 10. RAID 10 can survive up to $n/2$ failures when each failure is in a different mirror pair.
+Let $M$ be the set of missing disks. The engine determines recoverability using the predicate in the following equation. An array is Healthy when $M$ is empty, Degraded when it is recoverable, and Failed otherwise. The interface reports guaranteed fault tolerance of 0, 1, 1, 2, and 1 disks for RAID 0, 1, 5, 6, and 10, respectively. RAID 10 can tolerate up to $n/2$ failures when each failure affects a different mirror pair.
+\begin{equation} \text{rec}(M) = \begin{cases} M = \emptyset & \text{RAID 0},\\ \nexists j : \{2j, 2j+1\} \subseteq M & \text{RAID 1, 10},\\ |M| \le 1 & \text{RAID 5},\\ |M| \le 2 & \text{RAID 6}. \end{cases} \label{eq:pred} \end{equation}
 
 % IV-G. Operations
 \subsection{Operations}
-\emph{Create} validates the configuration, pads the file, encodes all rows into an $(n, \text{rows}, b)$ array, writes each disk, allocates the spares, and records the SHA-256 digest of the original file.
+\emph{Create} validates the configuration, pads the file, encodes all rows into an $(n, \text{rows}, b)$ array, writes the disk files, allocates the spares, and records the original file's SHA-256 digest.
 
-\emph{Fail} deletes a disk file and appends an event to the log.
+\emph{Fail} deletes the selected disk file and appends an event to the log.
 
 \emph{Read} checks recoverability, loads the surviving disks, recovers each row, emits the data blocks in index order, and truncates the result to the original size.
 
-\emph{Verify} returns the state, the missing disks, the original and the read SHA-256 digests, whether they match, whether data was lost, and a message such as ``Read in degraded mode: Disk 2 reconstructed on the fly''.
+\emph{Verify} returns the state, the missing disks, the original and read SHA-256 digests, whether they match, whether data was lost, and a message such as ``Read in degraded mode: Disk 2 reconstructed on the fly''.
 
-\emph{Rebuild} validates eagerly (the disk must be missing, the missing set recoverable, and a spare available) and then returns a generator. The generator writes the recovered row blocks into the spare file and reports progress after each row. Only when the last row is written is the spare renamed to \texttt{disk\_$i$.bin}. An interrupted rebuild therefore never presents a half-written disk as healthy. The API throttles progress to about 50 updates and spreads an artificial delay of 2.5 s across the rows so that the progress bar is visible; the engine timings in Section~\ref{sec:eval} exclude this delay.
+\emph{Rebuild} first validates that the disk is missing, the missing set is recoverable, and a spare is available, then returns a generator. The generator writes the recovered row blocks into the spare file and reports progress after each row. The spare is renamed to \texttt{disk\_$i$.bin} only after the last row is written, so an interrupted rebuild never presents a partially rebuilt disk as healthy. The API throttles progress to about 50 updates and spreads an artificial delay of 2.5 s across the rows to make the progress bar visible. Engine timings in Section~\ref{sec:eval} exclude this delay.
 
-\emph{Layout} returns the role, label (D, D$'$, P, or Q), and the first four bytes in hexadecimal of every block for up to 12 rows, so the interface displays real stored bytes rather than a mock-up (Fig.~\ref{fig:live}).
+\emph{Layout} returns the role, label (D, D$'$, P, or Q), and the first four bytes in hexadecimal for every block in up to 12 rows. This lets the interface display actual stored bytes rather than a mock-up (Fig.~\ref{fig:live}).
 
 \begin{figure}[!t]
 \centering
@@ -565,13 +570,13 @@ The system has no authentication, restricts cross-origin requests to local origi
 % VIII. CONCLUSION AND FUTURE WORK
 \section{Conclusion and Future Work}
 \label{sec:concl}
-StorageLab shows that a lightweight, pure-software laboratory can make storage concepts both computable and observable. Its file-backed RAID engine stripes real data with RAID 0, 1, 5, 6, and 10, reconstructs every single and double erasure in closed form, and proves each recovery with a SHA-256 match. An exhaustive campaign over 1,058 failure combinations found no silent corruption and complete agreement with the recoverability predicate. The analytical models return values with units, assumptions, and formula-grounded explanations, and every engine operation on a 4 MiB file completes within 25 ms on a laptop.
+StorageLab demonstrates that a lightweight, pure-software laboratory can make storage concepts computable and observable. Its file-backed RAID engine stripes real data across RAID 0, 1, 5, 6, and 10 arrays, reconstructs every single and double erasure in closed form, and verifies each recovery with a matching SHA-256 digest. An exhaustive campaign covering 1,058 failure combinations found no silent corruption, and the recoverability predicate agreed with the observed outcome in every case. The analytical models return values with units, assumptions, and formula-grounded explanations. Every engine operation on a 4 MiB file completes within 25 ms on a laptop.
 
-Future work includes, first and most important, a pedagogical evaluation with pre-tests and post-tests, control and treatment groups, and a usability questionnaire. Further extensions are per-block checksums and scrubbing, so that the engine can demonstrate silent-corruption detection and correction with RAID 6; array-level IOPS that combine the write penalty with disk performance, through the effective front-end rate $n \cdot \text{IOPS}_{\text{disk}} / (r + w \cdot \text{penalty})$ for read and write fractions $r$ and $w$; an M/G/1 disk model and workload traces; general Reed-Solomon $(k+m)$ codes, locally repairable codes, and declustered parity rebuild; a rebuild-window risk model based on the mean time to failure and the mean time to repair; and a multi-user deployment with authentication and per-user workspaces.
+The first priority for future work is a pedagogical evaluation using pre-tests and post-tests, control and treatment groups, and a usability questionnaire. Further extensions include per-block checksums and scrubbing, enabling the engine to demonstrate silent-corruption detection and correction with RAID 6; array-level IOPS that combine the write penalty with disk performance using the effective front-end rate $n \cdot \text{IOPS}_{\text{disk}} / (r + w \cdot \text{penalty})$, where $r$ and $w$ are the read and write fractions; an M/G/1 disk model and workload traces; general Reed-Solomon $(k+m)$ codes, locally repairable codes, and declustered parity rebuild; a rebuild-window risk model based on mean time to failure and mean time to repair; and a multi-user deployment with authentication and per-user workspaces.
 
 % ACKNOWLEDGMENT
 \section*{Acknowledgment}
-The authors used Claude (Anthropic), an AI assistant, to help draft and edit the text of this article and to check the details of the references. The authors reviewed all of the content, verified every formula, measurement, and citation against the StorageLab source code and the original sources, and take full responsibility for the article.
+The authors thank Dr. K. N. Subramanya, Principal, RV College of Engineering (RVCE), for institutional backing, and RVCE's Department of Computer Science and Engineering for the lab and computing facilities that made this work possible. Under the guidance of Dr. Vinay Hegde, Manish Tandurkar designed the block-level RAID engine and its fault-injection validation; Manish H. Parashar developed the FastAPI backend, REST interface, and API tests; Nikhil N. Bharadwaj developed the analytical storage models and conducted the case studies and performance measurements; and Namita Hiremath developed the React and TypeScript front end and risk assessment module. The authors also thank the maintainers of Python, NumPy, FastAPI, React, and Streamlit, whose software supports StorageLab.
 
 % REFERENCES
 \begin{thebibliography}{00}
@@ -620,7 +625,7 @@ is currently pursuing the B.E. degree in computer science and engineering at RV 
 \end{IEEEbiography}
 
 \begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{ManishHP.jpeg}}]{Manish H Parashar}
-is currently pursuing the B.E. degree in computer science and engineering at RV College of Engineering, Bengaluru, India. Manish built StorageLab's FastAPI back end and REST interface, including request validation, the uniform response format with units, assumptions, and explanations, the streamed rebuild endpoint, the SQLite scenario store, and the Docker deployment, and wrote the API test suite. Manish's research interests include distributed systems, data protection, and web services.
+Manish H. Parashar is currently pursuing the B.E. degree in computer science and engineering at RV College of Engineering, Bengaluru, India. He created and deployed StorageLab's back-end services, which involve the development of the FastAPI application and REST API that links different parts of the storage system and facilitates its end-to-end workflows. His work here included the validation of requests, a standardized response format that not only returned values but also included units, assumptions and explanations, and a rebuild endpoint which sent updates on the progress of the rebuild in a stream. He also made the SQLite scenario store and Docker deployment as well as wrote the API test suite to validate some of the workflows. His research focus is in the area of distributed systems, data protection and web services.
 \end{IEEEbiography}
 
 \begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{Nikhil.jpeg}}]{Nikhil N Bharadwaj}
