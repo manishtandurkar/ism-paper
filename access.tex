@@ -17,6 +17,11 @@
 % xcolor (loaded by TikZ) cannot use the class's Pantone spot color, so use its CMYK equivalent
 \definecolor{accessblue}{cmyk}{1,0.3,0,0.2}
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+% ieeeaccess.cls stretches the gap before each biography to fill the column; use a fixed two-line gap instead
+\usepackage{xpatch}
+\makeatletter
+\xpatchcmd{\IEEEbiography}{\vskip \@IEEEBIOskipN plus 1fil minus 0\baselineskip}{\vskip 2\baselineskip}{}{\PackageError{access}{Biography spacing patch failed}{}}
+\makeatother
 \newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 % DOCUMENT
 \begin{document}
@@ -49,27 +54,27 @@ Backup and recovery, computer science education, erasure coding, Galois fields, 
 % I. INTRODUCTION
 \section{Introduction}
 \label{sec:intro}
-\PARstart{S}{torage} management courses ask students to reason about mechanisms they almost never see operate. Parity reconstruction, degraded reads, rebuild onto a hot spare, the queueing delay that grows as a disk approaches saturation, the recovery point objective (RPO) and recovery time objective (RTO) of a backup plan, and the lag of asynchronous replication are normally presented as static diagrams in textbooks such as \cite{emc2012ism}. The equipment that exhibits these behaviors, such as enterprise disk arrays, storage area network fabrics, and multi-site links, is expensive and rarely available in a teaching laboratory.
+\PARstart{S}{torage} management courses require students to think about mechanisms they rarely, if ever, observe in action. These are usually explained in textbooks like \cite{emc2012ism} using static diagrams for parity reconstruction, degraded reads, rebuilding on a hot spare, the queueing delay as a disk approaches saturation, the lag of asynchronous replication, and the backup plan recovery point objective (RPO) and recovery time objective (RTO) for recovery. These types of hardware, including enterprise disk arrays, storage area network fabrics and multi-site links are costly and not commonly found in a teaching lab.
 
-The software that does exist is not built for teaching. Production RAID implementations, such as the Linux multiple-device driver or hardware controllers, are correct and fast but opaque: they hide the block layout, require root access or real block devices, and give no account of why an array reached a particular state. Research simulators such as DiskSim \cite{bucy2008disksim} model devices accurately but target researchers and provide no learner-facing explanation. Online capacity and IOPS calculators return a single number, with no derivation and no way to observe failure.
+There is software available, but it is not designed for instruction. Production RAID implementations (e.g., the multiple-device driver for Linux, or hardware controllers) are accurate and quick, but black box: the block layout is hidden and they require root access or real block devices and do not explain how an array came to a given state. Research simulators accurately model devices but are not designed with any explanation for the learner, such as DiskSim \cite{bucy2008disksim}. Online storage capacity and IOPS calculators give only one number and its derivation can't be seen, nor can failure be observed.
 
-As a result, no single, lightweight tool lets a learner both (a) compute textbook storage metrics with visible formulas and (b) watch the same concepts execute on real bytes, with a checkable proof of correctness, on an ordinary laptop and without special privileges. This paper addresses that gap with StorageLab and asks three research questions:
+This means that there is no single light-weight tool that allows a learner to (a) calculate textbook storage metrics using visible formulas, and (b) observe the same types of concepts run on real bytes with a verifiable proof of correctness on a standard laptop, without any special privileges required. This paper aims to fill this gap with StorageLab and poses three research questions:
 \begin{itemize}
-\item RQ1: Can a pure-software, file-backed RAID engine demonstrate RAID 0, 1, 5, 6, and 10 failure and recovery faithfully enough to be verifiable, meaning byte-exact recovery within the fault tolerance and correctly reported data loss beyond it?
-\item RQ2: Can analytical storage models be presented so that every output is traceable to a formula, its units, and its assumptions?
-\item RQ3: Is the system light enough to run interactively on commodity hardware?
+\item RQ1: Could a pure-software, file-backed RAID engine reliably fail and recover RAID 0, 1, 5, 6, and 10, in a way that is verifiable, with byte-exact recovery within the fault tolerance and correctly reported data loss beyond it?
+\item RQ2: Can models of analytical storage be presented where all outputs are traceable to a formula, its units and its assumptions?
+\item RQ3: Can the system execute interactive on commodity hardware?
 \end{itemize}
 
-The contributions of this work are as follows.
+This work has the following contributions.
 \begin{enumerate}
-\item A block-level, file-backed RAID engine implementing RAID 0, 1, 5 (rotating XOR parity), 6 (P parity plus a Reed-Solomon Q syndrome over GF($2^8$) with reduction polynomial 0x11D and generator 2), and 10. It supports degraded reads, hot-spare rebuild streamed as newline-delimited JSON (NDJSON), and SHA-256 end-to-end verification.
-\item A closed-form treatment of every RAID 6 two-erasure case (data and data, data and P, data and Q, P and Q), each checked by exhaustive fault injection.
-\item An integrated set of textbook storage models (an M/M/1 disk, backup storage and RPO/RTO compliance, replication latency and lag, and likelihood-impact risk), each exposed as a REST endpoint that returns values, units, assumptions, and a deterministic, formula-grounded explanation.
-\item A layered architecture in which the same calculation functions drive two front ends and a test suite.
-\item A validation methodology based on exhaustive enumeration of failure subsets, a recoverability predicate checked against observed behavior, and hand-calculated formula tests, which produced 1,058 of 1,058 agreements and zero silent mismatches.
+\item A RAID engine that supports RAID 0, 1, 5 (XOR parity rotating), 6 (P parity plus a Reed-Solomon Q syndrome on GF($2^8$) with reduction polynomial 0x11D and generator 2), and 10. It supports hot-spare rebuild streamed as newline-delimited JSON (NDJSON), supports degraded reads, and adds SHA-256 end-to-end verification.
+\item All the RAID 6 two-erasure cases (data and data, data and P, data and Q, P and Q) are covered by a closed-form treatment and checked by exhaustive fault injection.
+\item A group of integrated textbook storage models, each as a REST endpoint that returns values, units, assumptions, and a formula-based, deterministic explanation; the models are likelihood-impact risk, backup storage and RPO/RTO compliance, replication latency and lag, and disk (M/M/1).
+\item Multiple front ends using the same calculation functions and a test suite.
+\item A validation method using exhaustive enumeration of failure subsets, a recoverability predicate tested against the observed behavior, and hand-calculated formula tests, which resulted in 1,058 of 1,058 agreements and zero silent mismatches.
 \end{enumerate}
 
-The rest of the paper is organized as follows. Section~\ref{sec:related} reviews related work. Section~\ref{sec:arch} describes the system architecture. Section~\ref{sec:engine} presents the RAID engine and its correctness argument. Section~\ref{sec:models} describes the analytical models and the explanation layer. Section~\ref{sec:eval} reports the validation and results. Section~\ref{sec:disc} discusses limitations, and Section~\ref{sec:concl} concludes.
+The rest of the paper is organized as follows. In Section~\ref{sec:related} related work is reviewed. Section~\ref{sec:arch} provides a description of the system architecture. In Section~\ref{sec:engine} we describe the RAID engine and its correctness argument. Section~\ref{sec:models} describes the analytical models and the explanation layer. The validation and results are reported in Section~\ref{sec:eval}. Some limitations are discussed in Section~\ref{sec:disc} and the conclusion is given in Section~\ref{sec:concl}.
 
 % II. RELATED WORK
 \section{Related Work}
@@ -99,7 +104,7 @@ DiskSim-class simulators are accurate but research-oriented and offer no learner
 
 % III-A. Layers
 \subsection{Layers}
-StorageLab follows a three-layer design, shown in Fig.~\ref{fig:arch}. A React 19 and TypeScript single-page application communicates over JSON REST, plus an NDJSON stream for rebuild progress, with a FastAPI back end. The routers validate requests, call the calculation modules, and annotate the results. Every formula lives in the calculation modules. Saved experiments are stored in SQLite, and each live RAID array is stored as a directory of disk files.
+The StorageLab architecture is a three-layer architecture as depicted in Fig.~\ref{fig:arch}. A single page application built in React 19, TypeScript, and communicating with the back end over JSON REST, plus an NDJSON stream for rebuild progress, is communicating with a FastAPI back end. The routers validate requests, call the calculation modules and annotate the results. Each formula is stored in the calculation modules. Saved experiments are stored in SQLite and each live RAID array is stored as a directory of disk files.
 
 \begin{figure}[!t]
 \centering
@@ -120,11 +125,11 @@ StorageLab follows a three-layer design, shown in Fig.~\ref{fig:arch}. A React 1
 \label{fig:arch}
 \end{figure}
 
-The code enforces three design rules. First, routers only validate, call, and annotate; React pages contain no formulas. Second, each module's Streamlit renderer imports Streamlit inside the function, so the calculation functions can be imported and tested without any user interface dependency. Third, validation runs twice: Pydantic bounds at the API edge and semantic checks in the module, such as minimum disk counts, even counts, and utilization below one. A module \texttt{ValueError} is mapped to HTTP 422 by a global exception handler.
+The code is based on three design rules. First, routers only validate, call, and annotate, and there are no formulas in React pages. Second, each module's Streamlit renderer imports Streamlit within the function, which means that the calculation functions can be imported and tested without any UI dependency. Third, there are 2 runs of validation, one at the API edge with Pydantic bounds and the other at the module with minimum disk counts, even counts and utilization under one. A global exception handler is defined to map the exception \texttt{ValueError} to the same HTTP status code 422, Unprocessable Entity.
 
 % III-B. Technology Stack
 \subsection{Technology Stack}
-Table~\ref{tab:stack} lists the technology stack and the versions measured on the evaluation machine. The tracked code consists of 2,677 lines of Python, 2,242 lines of TypeScript and TSX, and 1,887 lines of CSS.
+The technology stack and the versions taken at the evaluation machine are listed in Table~\ref{tab:stack}. The tracked code is made up of 2,677 lines of Python, 2,242 lines of TypeScript and TSX, and 1,887 lines of CSS.
 
 \begin{table}[!t]
 \caption{Technology Stack}
@@ -149,11 +154,11 @@ Deployment & Docker (Python API image, nginx front-end image), docker-compose \\
 
 % III-C. REST Interface
 \subsection{REST Interface}
-The API exposes one group of endpoints per module. The RAID group provides capacity calculation, failure-state simulation, an interactive XOR recovery exercise, and the live-array operations: create an array from an uploaded file, inspect its layout, fail a disk, verify, rebuild onto a spare, and delete. The disk, backup, replication, and risk groups each provide one analysis endpoint, and a scenarios group provides create, read, update, delete, clone, compare, and CSV export of saved experiments. Every analytical response has the same shape: the computed values, a \texttt{units} map, an \texttt{assumptions} list, and an \texttt{explanation} object with a summary, the formula, the contributing factors, and the assumptions.
+One set of endpoints are available per module in the API. The RAID group includes the following live-array operations: create an array from an uploaded file, inspect the array layout, fail disk, check integrity, rebuild to a spare disk, and delete. Each of the disk, backup, replication or risk groups has one analysis endpoint, and a scenarios group has create, read, update, delete, clone, compare and CSV export of saved experiments. All analytical responses are formatted similarly: the computed values is a map, the \texttt{units} is a map, the \texttt{assumptions} is a list, and the explanation is an object containing the summary, formula, contributing factors, and assumptions.
 
 % III-D. Front End
 \subsection{Front End}
-The interface has one page per module, a saved-experiments page, and a methodology page. Charts include a RAID efficiency bar chart and a disk response-time curve with a reference line at the 70\% utilization knee and a marker at the current operating point. Each module has a collapsible quick-start guide and an explanation panel, and the layout is usable at a phone width of 390 px without horizontal scrolling. The live-array panel reads the rebuild response with a stream reader, splits the NDJSON lines, and updates a progress bar; the final line carries the new array layout.
+There are one page per module, saved-experiments page, and methodology page of the interface. There is a RAID efficiency bar chart, and a disk response-time curve with a reference line at the 70\% utilization knee as well as a marker indicating the current operating point. The modules are accompanied by a collapsible quick-start guide and explanation panel and the layout is usable at a width of 390 px without horizontal scrolling. The live-array panel acquires the rebuild response from the stream reader, and splits the lines of NDJSON to display an update progress bar; the last line is the new array layout.
 
 % IV. BLOCK-LEVEL RAID ENGINE
 \section{Block-Level RAID Engine}
@@ -191,9 +196,9 @@ Failure state is not stored separately; it is derived from disk-file existence. 
 
 % IV-C. Striping and Layout
 \subsection{Striping and Layout}
-Let $k$ be the number of data blocks per row: $k=n$ for RAID 0, $k=1$ for RAID 1, $k=n-1$ for RAID 5, $k=n-2$ for RAID 6, and $k=n/2$ for RAID 10. The number of rows occupied by a file of $s$ bytes is given by the following equation. The file is zero-padded to $\text{rows}\cdot k\cdot b$ bytes and represented as an array of $\text{rows}\cdot k$ data blocks, each $b$ bytes long. Each row's $k$ data blocks are then encoded into $n$ stored blocks.
+Let $k$ be the number of data blocks per row: $k=n$ for RAID 0, $k=1$ for RAID 1, $k=n-1$ for RAID 5, $k=n-2$ for RAID 6, and $k=n/2$ for RAID 10. The number of rows occupied by a file of $s$ bytes is given by the following equation. \begin{equation} \text{rows} = \left\lceil \frac{s}{k\,b} \right\rceil \label{eq:rows} \end{equation} The file is zero-padded to $\text{rows}\cdot k\cdot b$ bytes and represented as an array of $\text{rows}\cdot k$ data blocks, each $b$ bytes long. Each row's $k$ data blocks are then encoded into $n$ stored blocks.
 
-Disk roles in row $r$ are assigned as follows. In RAID 0, disk $d$ holds data block $d$. In RAID 1 and 10, disk $d$ holds data block $\lfloor d/2 \rfloor$, forming mirror pairs $(0,1), (2,3), and so on. In RAID 5, parity P is stored on disk $r \bmod n$. In RAID 6, P is stored on disk $r \bmod n$ and Q on disk $(r+1) \bmod n$. For RAID 5 and 6, data indices $0,\dots,k-1$ are assigned in ascending order to the remaining disks. Fig.~\ref{fig:layout} shows the resulting layouts. The engine uses a simple rotating-parity layout that differs from the left-symmetric layout of Linux md.
+Disk roles in row $r$ are assigned as follows. In RAID 0, disk $d$ holds data block $d$. In RAID 1 and 10, disk $d$ holds data block $\lfloor d/2 \rfloor$, forming mirror pairs $(0,1), (2,3)$, and so on. In RAID 5, parity P is stored on disk $r \bmod n$. In RAID 6, P is stored on disk $r \bmod n$ and Q on disk $(r+1) \bmod n$. For RAID 5 and 6, data indices $0,\dots,k-1$ are assigned in ascending order to the remaining disks. Fig.~\ref{fig:layout} shows the resulting layouts. The engine uses a simple rotating-parity layout that differs from the left-symmetric layout of Linux md.
 
 \begin{figure}[!t]
 \centering
@@ -217,9 +222,9 @@ Disk roles in row $r$ are assigned as follows. In RAID 0, disk $d$ holds data bl
 
 % IV-D. Parity Mathematics
 \subsection{Parity Mathematics}
-For RAID 5 and RAID 6, the parity block is the bytewise exclusive-or of the row's data blocks, as shown in the existing equation. RAID 6 adds the Q syndrome over GF($2^8$), using reduction polynomial $x^8+x^4+x^3+x^2+1$ (0x11D) and generator $g = 2$, as shown in the next equation. Multiplication is performed bytewise in GF($2^8$).
+For RAID 5 and RAID 6, the parity block is the bytewise exclusive-or of the row's data blocks, as shown in the following equation. \begin{equation} P = D_0 \oplus D_1 \oplus \dots \oplus D_{k-1} \label{eq:p} \end{equation} RAID 6 adds the Q syndrome over GF($2^8$), using reduction polynomial $x^8+x^4+x^3+x^2+1$ (0x11D) and generator $g = 2$, as shown in the next equation. \begin{equation} Q = \bigoplus_{i=0}^{k-1} g^{i} \cdot D_i \label{eq:q} \end{equation} Multiplication is performed bytewise in GF($2^8$).
 
-Field arithmetic uses logarithm and antilogarithm tables built once at import time by repeated left shifts, with reduction by 0x11D on overflow. The 512-entry antilogarithm table is doubled so that adding two logarithms does not require a modulo operation. Multiplying a whole block by a constant $c$ uses a single vectorized NumPy expression, $\mathrm{EXP}[\mathrm{LOG}[\text{block}] + \mathrm{LOG}[c]]$, on the non-zero bytes; it does not use a Python loop over individual bytes. The inverse is given by the existing formula.
+Field arithmetic uses logarithm and antilogarithm tables built once at import time by repeated left shifts, with reduction by 0x11D on overflow. The 512-entry antilogarithm table is doubled so that adding two logarithms does not require a modulo operation. Multiplying a whole block by a constant $c$ uses a single vectorized NumPy expression, $\mathrm{EXP}[\mathrm{LOG}[\text{block}] + \mathrm{LOG}[c]]$, on the non-zero bytes; it does not use a Python loop over individual bytes. The inverse is given by $g^{-1}(v) = \mathrm{EXP}[(255 - \mathrm{LOG}[v]) \bmod 255]$.
 
 % IV-E. Row Reconstruction
 \subsection{Row Reconstruction}
@@ -549,23 +554,23 @@ A typical classroom session runs as follows. The instructor creates a RAID 5 arr
 \section{Discussion and Limitations}
 \label{sec:disc}
 
-The results answer the three research questions within clear limits, which are stated here.
+The results address the three research questions within the clear boundaries as outlined below.
 
 % VII-A. RAID Engine
 \subsection{RAID Engine}
-The engine corrects erasures, meaning disks known to be missing, not silent errors. It keeps no per-block checksums, so it cannot detect or locate bit rot inside a surviving disk; the SHA-256 digest only detects end-to-end corruption. The engine is file-backed rather than block-device-backed and models no controller cache, write hole, partial-stripe read-modify-write, or concurrent I/O. Whole disks are loaded into memory, so scalability relies on the 5 MiB and eight-disk limits. The parity layout is a simple rotation rather than the left-symmetric layout of Linux md or a vendor layout. The metadata file has no locking, so concurrent changes to the same array could race; this is acceptable for a single-user teaching tool. Finally, the API slows rebuilds artificially so that progress is visible.
+The engine corrects erasures, meaning disks known to be missing, not silent errors. There are no per-block checksums, so it does not detect or identify bit rot in a surviving disk; the SHA-256 digest can only detect end-to-end corruption. The engine is file-backed, not block-device-backed, and assumes no controller cache, write hole, partial-stripe read-modify-write, or concurrent I/O, and it loads whole disks into memory, so it has a limit of 5 MiB and eight disks. The parity layout is not the left-symmetric layout of Linux md, or a vendor layout, but just a simple rotation. Concurrently changing the same array could race, as the metadata file has no locking; this is fine for the one user teaching situation. Last but not least, the API slows down the rebuild artificially to be "visible".
 
 % VII-B. Analytical Models
 \subsection{Analytical Models}
-The disk model is M/M/1 with exponential service. Real disk service is closer to a general distribution, so an M/G/1 model or measured traces would be more faithful, and the model covers a single disk with no scheduler, cache, or array-level aggregation. The write penalty is reported but not yet combined with disk IOPS. In the backup model with a fixed daily change, incremental and differential backups restore the same data volume and differ only in restore steps and retained storage; RPO compliance depends only on the interval, not on the backup duration; and deduplication and compression are not modeled. The replication model assumes one transfer per write, a constant propagation speed, and no protocol overhead, and models the link as an M/M/1 queue. Risk scores come from judgment rather than measured frequencies, and the rebuild time assumes a constant sequential throughput.
+The disk model is an M/M/1 exponential service disk model. The real disk service would be more like a general distribution, and an M/G/1 model and/or measured traces would be more accurate; and the model would apply only to a single disk, not to a disk service with a queueing scheduler, cache, and/or aggregation at/within the array. The write penalty is reported, but not yet added to disk IOPS. For the backup model where the daily change increment remains fixed, incremental and differential backups restore the same volume of data and only vary in restore steps and the amount of stored data – RPO compliance is based on the backup interval, rather than the length of the backup; and dedup and compression are not modeled. The replication model assumes that there is one transfer per write, and that the propagation speed is constant, with no overhead in the protocol, while the link is modelled as an M/M/1 queue. The rebuild time is based on a constant sequential throughput, and risk scores are based on judgment, not on measured frequencies.
 
 % VII-C. Evaluation
 \subsection{Evaluation}
-No user study has been conducted yet, so this paper makes claims only about correctness and performance, not about learning outcomes. The planned pedagogical evaluation is described in Section~\ref{sec:concl}.
+There is no user study performed yet and thus this paper makes claims only about correctness and performance—not about learning outcomes. The planned pedagogical evaluation is outlined in Section~\ref{sec:concl}.
 
 % VII-D. Security
 \subsection{Security}
-The system has no authentication, restricts cross-origin requests to local origins, limits uploads to 5 MiB, and validates array identifiers to prevent path traversal. It is intended for local or classroom deployment.
+The system is not authenticated and cross-origin requests are denied if they aren't from the local origin, uploads are capped at 5 MiB, and array identifiers are checked to prevent path traversal. Designed for local or classroom use.
 
 % VIII. CONCLUSION AND FUTURE WORK
 \section{Conclusion and Future Work}
@@ -634,6 +639,10 @@ is currently pursuing the B.E. degree in computer science and engineering at RV 
 
 \begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{Namitha.jpg}}]{Namita Hiremath}
 is currently pursuing the B.E. degree in computer science and engineering at RV College of Engineering, Bengaluru, India. Namita designed and built StorageLab's React and TypeScript front end, including the live-array view that shows real stored bytes, the streamed rebuild progress display, the interactive charts, and the responsive light and dark layouts, and developed the risk assessment module and the front-end tests. Namita's research interests include information storage management, human-computer interaction, and computing education.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{VinayHegde.jpg}}]{Vinay Hegde}
+is currently a Professor with the Department of Computer Science and Engineering, RV College of Engineering, Bengaluru, India. He mentored the StorageLab project, supporting the student authors with guidance throughout the work. His research interests include natural language processing and computer networks.
 \end{IEEEbiography}
 
 \EOD
