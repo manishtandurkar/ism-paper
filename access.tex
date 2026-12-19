@@ -39,7 +39,7 @@
 
 % ABSTRACT
 \begin{abstract}
-Core storage concepts such as parity, degraded operation, rebuild, queueing delay, recovery objectives, and replication lag are usually taught with static diagrams, because enterprise arrays and multi-site links are not available in a classroom. Production tools hide the block layout and require privileged access, while online calculators return numbers without a derivation or any failure behavior. This paper presents StorageLab, a hardware-independent, web-based laboratory that combines five analytical models with a block-level redundant array of independent disks (RAID) engine. The models cover RAID capacity and failure states, single-disk queueing performance, backup storage with recovery point and recovery time compliance, synchronous and asynchronous replication, and likelihood-impact risk. The engine stripes a real user file across one file per simulated disk using RAID 0, 1, 5, 6, or 10. RAID 5 uses rotating exclusive-or parity, and RAID 6 adds a Reed-Solomon syndrome over the Galois field of 256 elements. A disk failure is injected by deleting its file. The engine then reads in degraded mode, rebuilds onto a hot spare with streamed progress, and proves recovery by comparing the SHA-256 digest of the reassembled file with the original. Every analytical result carries its units, stated assumptions, and a rule-based explanation generated from the same formulas. An exhaustive fault-injection campaign over 1,058 failure combinations across 14 array configurations found zero silent corruptions, and the engine's recoverability predicate agreed with the observed outcome in every case. For a 4 MiB file, every engine operation completes within 25 ms on a laptop, without special privileges.
+In enterprise arrays and multi-site links, core storage concepts like parity, degraded operation, rebuild, queueing delay, recovery objectives, and replication lag are typically discussed using a static diagram, as these types of arrays and links are not found in the classroom. The publications of production tools obscure the block layout, and online calculators don't provide numbers and no failure behavior. This paper introduces StorageLab, an analytical paper that is web-based and hardware-independent and integrates five models and a block-level redundant array of independent disks (RAID) engine. The models include RAID capacity and failure states, single disk queueing performance, backup storage with recovery point compliance, backup storage with recovery time compliance, synchronous and asynchronous replication, and likelihood-impact risk. The engine writes data to a real user file across one file per simulated disk in RAID 0, 1, 5, 6 or 10. The RAID 5 technology is based on rotating exclusive-or parity, while the RAID 6 technology includes a Reed-Solomon syndrome over the Galois field 256. A disk failure is injected by removing the disk's file. The engine then reads in "degraded" mode, rebuilds onto a hot spare with "streamed" progress and recovers by comparing the SHA-256 digest of reassembled file to the original file. All analytical outputs have their units, assumptions and rule-based explanation based on the same formulas. A complete fault-injection campaign was conducted using 1,058 failure combinations, across 14 array configurations, with no silent corruptions detected and the recoverability predicate of the engine matching the results of the fault-injection experiment. On a laptop, all of the engines operate without any special privileges and take less than 25 ms to complete for a 4 MiB file.
 \end{abstract}
 
 % INDEX TERMS
@@ -345,19 +345,19 @@ Each module returns an explanation object with a summary, the formula, the contr
 \section{Validation and Results}
 \label{sec:eval}
 
-All measurements were taken on an Apple M5 laptop with 16 GB of RAM, running macOS, Python 3.15.2, and NumPy 2.5.5. Each timing is the median of five runs. Every number in this section is reproduced by a single measurement script in the project repository.
+All the measurements were performed on a Mac OS running on an Apple M5 laptop with 16 GB of RAM with Python 3.15.2 and NumPy 2.5.5. The five runs were performed for each timing which is presented as the median of those runs. All the numbers in this section are duplicated in a single measurement script in the project repository.
 
 % VI-A. Automated Tests
 \subsection{Automated Tests}
-The Python suite contains 62 tests, which pass in 0.80 s, and the front end has 11 Vitest tests, which also pass. Module tests check the RAID capacity of every level, invalid configurations, failure states, write penalties, XOR recovery, rebuild time, the disk formulas against hand-calculated values, queue length, rejection of unstable utilization, backup storage and RPO/RTO compliance, replication distance and lag units, link saturation, and risk bands. The RAID engine tests check that a write followed by a read returns identical bytes for every level; that every combination of failures up to the level's tolerance, including every pair for RAID 6, is read in degraded mode and rebuilt onto spares with a matching SHA-256 digest and a Healthy state; that failures beyond tolerance report data loss and refuse rebuild; that each RAID 5 parity block equals the XOR of its row and that parity rotates; and the GF inverse and scaling identities. API tests exercise the end-to-end flow of create, fail, verify, rebuild, and verify.
+In the Python tests, 62 tests pass in 0.80 s and in the front end 11 Vitest tests pass. The module tests test RAID capacities, invalid configurations, failure states, write penalties, XOR recovery, rebuild time, disk formula vs hand calculated values, queue length, rejection of unstable utilization, backup storage and RPO/RTO compliance, replication distance and lag units, link saturation and risk bands. The RAID engine tests ensure that for each RAID set level, a write followed by a read returns the same bytes; that all of the combinations of failures up to the level's tolerance are successfully read in degraded mode and rebuilt onto spares with the same parity block and with a corresponding digest using the SHA-256 hash function, and that parity rotates; that parity is the XOR of the row; and that a GF inverse and a scaling identity are satisfied. API tests can be used to perform the entire sequence create, fail, verify, rebuild and verify.
 
 % VI-B. Exhaustive Fault-Injection Campaign
-\subsection{Exhaustive Fault-Injection Campaign}
-For each of 14 configurations, every non-empty subset of disks ($2^n - 1$ subsets) was failed on a fresh array holding a 16 KiB random file with a 512 B stripe unit. After a read, the SHA-256 digest was compared with the original, and each outcome was classified as recovered, reported data loss, or silent mismatch, meaning the read succeeded but the bytes differ. The observed outcome was also compared with the predicate (\ref{eq:pred}).
+\subsection{Complete Fault-Injection Campaign}
+For every one of 14 different configurations, each subset of the disks (or $2^n - 1$ sets of disks, where $n$ is the number of disks) was failed on a new array using a 16 KiB random file and a 512 B stripe unit. After reading, the digest was then compared to the original digest and was recovered, reported data loss or a silent mismatch (read was successful, but the bytes were different). The predicate (\ref{eq:pred}) was also observed and compared with its observed outcome.
 
-Table~\ref{tab:campaign} shows the results. Of 1,058 failure combinations, 219 were recovered byte-exactly, 839 were correctly reported as data loss, and none produced a silent mismatch. The predicate agreed with the observed outcome in all 1,058 cases.
+The results are given in Table~\ref{tab:campaign}. Of the 1,058 possible combinations of failures, 219 were recovered byte-exactly, 839 were reported successfully as data loss and no combinations resulted in a silent mismatch. In 1058 instances, the outcome was observed and the predicate was in agreement with the outcome.
 
-The recovered counts also match the combinatorics, which serves as a sanity check. RAID 5 recovers exactly the $n$ single failures. RAID 6 recovers the $\binom{n}{1} + \binom{n}{2}$ subsets of size one or two, for example $8 + 28 = 36$ at $n=8$. RAID 10 recovers $3^{n/2} - 1$ subsets, because each mirror pair can lose nothing, its first member, or its second member, which gives 80 at $n = 8$. This answers RQ1: within its tolerance the engine recovers byte-exactly, and beyond it the engine reports data loss rather than returning wrong data.
+The recovered counts agree with the combinatorics (sanity check). RAID 5 is able to recover the $n$ single failures. RAID 6 recovers the $\binom{n}{1} + \binom{n}{2}$ subsets of size one or two, for example $8 + 28 = 36$ at $n = 8$. RAID 10 recovers the $3^{(n/2) - 1}$ subsets of the data, for example, 80 at $n = 8$ (because each pair of mirrors can lose nothing, or one member of the set or the other member of the set). When the range is within the engine's tolerance, it will return the same data, otherwise it will return a data loss report (RQ1).
 
 \begin{table}[!t]
 \caption{Exhaustive Fault-Injection Results}
@@ -391,13 +391,15 @@ Total & 1,058 & 219 & 839 & 0 & 1,058/1,058 \\
 
 % VI-C. Model Case Studies
 \subsection{Model Case Studies}
+The three learning resources listed above are used in the Practice Exams and Model Case Studies. The Practice Exams and Model Case Studies utilize the three learning resources listed above.
+
 % --- VI-C-1. RAID Capacity ---
 \subsubsection{RAID Capacity}
 For eight 4 TB disks, the calculator reports usable capacities of 32, 16, 28, 24, and 16 TB for RAID 0, 1, 5, 6, and 10, corresponding to efficiencies of 100\%, 50\%, 87.5\%, 75\%, and 50\% and write penalties of 1, 2, 4, 6, and 2.
 
 % --- VI-C-2. Disk Performance ---
 \subsubsection{Disk Performance}
-For a 7200 RPM disk with a 4 ms seek, a 150 MB/s transfer rate, and 4 KB blocks, the service time is 8.193 ms and the maximum throughput is 122.06 IOPS. Table~\ref{tab:disk} shows the metrics as the arrival rate rises. The step from 61\% to 82\% utilization doubles the response time from 21.3 ms to 45.3 ms, which illustrates the knee of the curve, and an arrival rate of 125 IOPS is rejected because it would give $U = 102.4\%$.
+The service time is 8.193 ms and the max throughput is 122.06 IOPS for a disk with a seek time of 4 ms, transfer rate of 150 MB/s and 4 KB blocks. The measures as shown in Table~\ref{tab:disk} will change with the increase of arrival rate. The curve starts to curve at 61\%, doubles to 82\% utilization, and rejects any arrival rate that exceeds 125 IOPS for $U = 102.4\%$ which illustrates the knee of the curve.
 
 \begin{table}[!t]
 \caption{Disk Metrics at 7200 RPM ($T_s$ = 8.193 ms)}
@@ -418,7 +420,7 @@ $\lambda$ (IOPS) & $U$ (\%) & $R$ (ms) & $L_q$ & $N$ \\
 \end{tabular}
 \end{table}
 
-Spindle speed has a strong effect near saturation (Fig.~\ref{fig:rpm} and Table~\ref{tab:rpm}). At 100 IOPS, the 1.4 ms difference in service time between 7200 and 5400 RPM produces a five-fold difference in response time, from 45.3 ms to 229.0 ms.
+The spindle speed is very important at saturation (Fig.~\ref{fig:rpm} and Table~\ref{tab:rpm}). The difference in the service time between 7200 to 5400 RPM at 100 IOPS gives a difference in response time of 45.3 ms and 229.0 ms for the two speeds respectively.
 
 \begin{table}[!t]
 \caption{Effect of Spindle Speed at $\lambda$ = 100 IOPS}
@@ -461,7 +463,7 @@ RPM & $T_{\text{rot}}$ (ms) & $T_s$ (ms) & $U$ (\%) & $R$ (ms) \\
 
 % --- VI-C-3. Backup ---
 \subsubsection{Backup}
-For 1000 GB of data with 5\% daily change, seven retained points, a throughput of 100 MB/s, daily backups, an RPO of 24 h, and an RTO of 4 h, the planner produces Table~\ref{tab:backup}. All three strategies meet both objectives, and the planner recommends incremental backup because it needs the least retained storage. With an RPO of 1 h and daily backups, no strategy is compliant, and the system says so explicitly.
+The planner has been run for 1000 GB of data, 5\% change daily, daily backup with an RPO of 24 hours and an RTO of 4 hours (Table~\ref{tab:backup}). All three strategies accomplish both this, and the planner thinks that incremental backup is the one that needs the least amount of storage to be kept. There is no strategy that is compliant with RPO of 1 h and daily backups.
 
 \begin{table*}[!t]
 \caption{Backup Case Study (1000 GB, 5\%/day, 7 Points, 100 MB/s, RPO 24 h, RTO 4 h)}
@@ -481,7 +483,7 @@ Differential & 2050 & 0.853 & 3.698 & 1300 & 2 & Yes & Yes \\
 
 % --- VI-C-4. Replication ---
 \subsubsection{Replication}
-With a 2 ms local write, a 2 ms network RTT, a 1000 Mbps link, 500 IOPS, and 8 KB writes ($\rho = 3.28\%$), synchronous response time grows linearly with distance while asynchronous response stays at the local write time (Table~\ref{tab:repl} and Fig.~\ref{fig:repl}). The asynchronous lag, and therefore the RPO, also grows with distance. At 100 km, reducing the bandwidth raises the lag from 1.568 ms at 1000 Mbps ($\rho = 3.3\%$) to 2.475 ms at 100 Mbps ($\rho = 32.8\%$), 5.303 ms at 50 Mbps ($\rho = 65.5\%$), and 10.562 ms at 40 Mbps ($\rho = 81.9\%$). Below about 32.8 Mbps the link saturates and the input is rejected.
+The response time is linear with distance for synchronous response with the 2 ms local write time, 2 ms network RTT, 1000 Mbps link, 500 IOPS and 8 KB writes (or $\rho = 3.28\%$), and for asynchronous response, it is the same as the local write time (Table~\ref{tab:repl} and Fig.~\ref{fig:repl}). The lag also increases with distance, thus increasing the RPO. At 100 km, reducing the bandwidth raises the lag from 1.568 ms at 1000 Mbps ($\rho = 3.3\%$) to 2.475 ms at 100 Mbps ($\rho = 32.8\%$), 5.303 ms at 50 Mbps ($\rho = 65.5\%$), and 10.562 ms at 40 Mbps ($\rho = 81.9\%$). If the link is not fast enough (32.8 Mbps or less), it fills up and the data is rejected.
 
 \begin{table}[!t]
 \caption{Replication Against Distance}
@@ -521,7 +523,7 @@ Distance & Sync. response & Async. response & Async. lag/RPO \\
 
 % VI-D. Engine Performance
 \subsection{Engine Performance}
-Table~\ref{tab:perf} reports engine timings for a 4 MiB random file, excluding the interface's artificial rebuild delay. Every operation finishes within 25 ms, well below interactive thresholds, on a laptop with no special privileges, which answers RQ3. RAID 6 encoding and recovery take about four to five times longer than RAID 5 because of the GF($2^8$) multiplications, which are table lookups, compared with a single XOR for P. This mirrors the real computational overhead of RAID 6 and its higher write penalty. The measured ratio of raw to file bytes is slightly above the theoretical $n/k$ (1.333 for RAID 5 with four disks and 1.667 for RAID 6 with five disks) because of zero padding in the last row. The padding grows with the stripe unit, which gives a concrete way to discuss internal fragmentation. These timings are in-memory NumPy timings on page-cached files, not device benchmarks.
+The interface has an artificial rebuild delay; this is not included in the timing of the engine (Table~\ref{tab:perf}). For both operations, it takes less than 25 ms on the laptop having the same configuration as the test machine, without any special privilege, which is much less than interactive time, answering RQ3. The encoding and recovery of RAID 6 is approximately 4x slower than RAID 5, due to the use of an encoding of the form GF($2^8$) with 8 multiplications (table lookup) per block as compared with only 1 XOR per block for P. This is emulating the actual computational cost of RAID 6, and the increased write penalty. The ratio (1.333 raw/file bytes measured for RAID 5 with 4 disks and 1.667 raw/file bytes measured for RAID 6 with 5 disks) is slightly higher than would be expected because the last row is zero padded. The greater the stripe size, the more padding. A concrete approach to discussing internal fragmentation. The timings are not device-specific, but in-memory NumPy timings.
 
 \begin{table*}[!t]
 \caption{Engine Timings for a 4 MiB File (Seconds, Median of 5 Runs)}
@@ -548,7 +550,7 @@ RAID 10, 4 & 64 KiB & 32 & 0.003 & 0.001 & 0.001 & 0.001 & -- & 2.000 \\
 
 % VI-E. Demonstration Scenario
 \subsection{Demonstration Scenario}
-A typical classroom session runs as follows. The instructor creates a RAID 5 array with four disks, a 4 KiB stripe unit, and one spare, and shows P rotating across the disks row by row. Failing Disk 2 moves the array to the Degraded state, yet the SHA-256 digest still matches because the missing blocks are reconstructed on every read. Rebuilding Disk 2 streams a progress bar, the spare becomes Disk 2, the state returns to Healthy, and the digest matches again. Failing two disks of a RAID 5 array produces a data-loss report and a refused rebuild, whereas the same two failures on a five-disk RAID 6 array still give a matching digest. The session continues with the capacity comparison and the XOR exercise, raises the disk arrival rate past the 70\% knee, and shows a backup plan with an RPO of 1 h failing under daily backups and passing under hourly backups.
+The typical classroom session is as follows. The instructor creates RAID 5 array from 4 disks, 4 KiB a stripe unit, a spare disk and shows P rotating row by row over the disks. In case Disk 2 is failing, the array will enter Degraded state and remain in this state while the missing blocks are rebuilt on every read operation, and the digest will still be the same (SHA-256). Rebuilding the disk, progress bar is displayed, the spare is now Disk 2, the state is now Healthy, and the digest matches. The two disk failures will return a digest of failure and a refused rebuild in both RAID 5 arrays, and the five disk RAID will return a digest of failure and refused rebuild for two disks. The session then shows how the disk arrival rate was compared to the capacity, does the XOR exercise, showing that it is again failing at the 70\% knee and then does the XOR exercise again, with a backup plan of RPO 1 h and a daily backup, showing it's passing at the 70\% knee again.
 
 % VII. DISCUSSION AND LIMITATIONS
 \section{Discussion and Limitations}
